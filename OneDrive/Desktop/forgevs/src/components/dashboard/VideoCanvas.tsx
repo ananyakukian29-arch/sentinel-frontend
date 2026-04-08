@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useAlertStore } from '../../store/useAlertStore';
+import { io } from 'socket.io-client';
 import { YoloPayload, Detection } from '../../types/sentinel';
 
 export default function VideoCanvas() {
@@ -37,8 +38,19 @@ export default function VideoCanvas() {
 
       if (!payload.detections?.length) return;
 
-      const scaleX = payload.frame_width ? rect.width / payload.frame_width : 1;
-      const scaleY = payload.frame_height ? rect.height / payload.frame_height : 1;
+      // --- DEFENSIVE SCALING ARMOR ---
+      // If the backend fails to send frame_width/height, we fallback to the image's intrinsic size
+      const intrinsicWidth = img.naturalWidth || rect.width;
+      const intrinsicHeight = img.naturalHeight || rect.height;
+
+      const scaleX = payload.frame_width 
+        ? rect.width / payload.frame_width 
+        : rect.width / intrinsicWidth;
+        
+      const scaleY = payload.frame_height 
+        ? rect.height / payload.frame_height 
+        : rect.height / intrinsicHeight;
+      // -------------------------------
 
       payload.detections.forEach((det: Detection) => {
         let [x_min, y_min, x_max, y_max] = det.bbox;
@@ -75,33 +87,18 @@ export default function VideoCanvas() {
       });
     };
 
-    const interval = setInterval(() => {
-      // FULLY TYPED MOCK PAYLOAD TO FIX THE ERROR
-      const mockPayload: YoloPayload = {
-        timestamp: Date.now(),
-        node_id: "sim-node-01",
-        threat_active: true,
-        langgraph_status: "idle",
-        frame_width: 800,
-        frame_height: 600,
-        detections: [
-          {
-            class: 'weapon',
-            confidence: 0.9,
-            bbox: [
-              100 + Math.random() * 200,
-              100 + Math.random() * 150,
-              400 + Math.random() * 100,
-              350 + Math.random() * 100
-            ]
-          }
-        ]
-      };
+    const socket = io('http://10.202.37.14:8000');
 
-      draw(mockPayload);
-    }, 150);
+    socket.on('yolo_data', draw);
 
-    return () => clearInterval(interval);
+    socket.on('connect_error', (err: any) => {
+      console.error('Socket Connection Error:', err.message);
+    });
+
+    return () => {
+      socket.off('yolo_data', draw);
+      socket.disconnect();
+    };
   }, [addAlert]);
 
   return (
